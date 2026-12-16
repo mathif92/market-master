@@ -7,6 +7,50 @@ service that proxies external PSPs without ever touching card data.
 Built as Go microservices with an event-driven core around a Kafka
 `orders` topic keyed by `order_id`.
 
+## Status
+
+**Reference implementation / working prototype — not production-hardened.**
+It runs end to end locally (unit tests, race detector, web build and the
+Compose smoke test pass), and is intended as a compact, reviewable reference
+for multi-tenant Go backends, event-driven consistency and payment/order
+integration patterns. Treat it as a baseline to adapt and harden, not as a
+drop-in production system.
+
+| Area | Implemented in this repo | Stubbed, simulated or out of scope |
+|------|--------------------------|------------------------------------|
+| Tenancy & auth | One Postgres database per service, `tenant_id` on every domain table with `FORCE ROW LEVEL SECURITY`, HS256 JWT access tokens, roles (`platform_admin`, `tenant_admin`, `staff`, `customer`) | No refresh tokens, MFA, SSO; no rate limiting or CAPTCHA on public signup or webhook endpoints |
+| Orders & events | Kafka `market.orders.v1` (12 partitions, key `order_id`), transactional outbox with an in-process polling relay, at-least-once consumers with `event_id` dedupe, order state machine, per-group DLQ | Debezium CDC is **proposed only** (ADR-0005); no schema registry or event versioning migration tooling |
+| Payments | Tokenization proxy that never stores card data, payment intents, webhooks, deterministic idempotency keys | Fake PSP: `tok_visa_ok` approves and any token containing `decline` fails; no real Stripe/PSP adapter |
+| Inventory & campaigns | Reserved/on-hand ledger, `reserve → commit → release` tied to order events, CSV/XLSX/JSON/webhook ingestion, campaign selection and coupon redemption caps inside the same transaction | No TTL sweeper for abandoned holds (an `awaiting_payment` order keeps its hold until cancelled); no campaign stacking or per-customer caps; one shared ingest webhook secret |
+| Logistics | Dispatcher port, shipments, `own_fleet` and `third_party` implementations | Both dispatchers are stubs; no real 3PL carrier integration |
+| Web app | React storefront, market admin panel, platform panel (`web/`) | Cart lives in browser `localStorage` (no server-side cart); no notifications UI |
+| Deployment | Local Docker Compose stack, Dockerfiles, ADRs, smoke script | No Helm charts, Kubernetes manifests or EKS deployment (reserved as future work); no production observability stack |
+
+## What this proves
+
+- **Multi-tenant data boundaries**: per-service databases, tenant-scoped
+  transactions and Postgres row-level security that is enforced in depth, not
+  just filtered in the gateway.
+- **Event-driven consistency**: transactional outbox (no dual writes),
+  partition-key ordering, idempotent consumers/state machines and replay-safe
+  handlers — the same patterns used for order/payment flows in commerce.
+- **Payments integration discipline**: PSP tokenization proxy, idempotency at
+  the HTTP layer and deterministic outbound idempotency keys, without touching
+  card data.
+- **Service boundaries and contracts**: REST at the gateway edge, gRPC between
+  services, protobuf contracts under `api/proto/`, and ADRs that record the
+  tradeoffs.
+- **Verification**: pure unit tests, race-tested packages and a scripted
+  end-to-end smoke flow covering tenancy, orders, payments, inventory,
+  campaigns and platform-admin actions.
+
+### What a client could use it for
+
+A reference baseline for a Go backend audit or rescue, an architecture
+starting point for a multi-tenant commerce/order/payment platform, or a
+working sandbox for integrating a real PSP, 3PL or Kafka deployment. It is
+deliberately small enough to review and adapt in a part-time engagement.
+
 ```
                       ┌──────────┐
    browser/app ──────▶│ gateway  │  Host: acme.localhost → tenant (cached)
@@ -359,6 +403,27 @@ make lint     # buf lint + golangci-lint (falls back to go vet)
 make test     # go test ./...
 make build    # binaries into bin/
 ```
+
+Direct commands (no extra tooling beyond Go; module targets Go 1.26+):
+
+```bash
+gofmt -l pkg services gen     # must print nothing
+go vet ./...
+go build ./...
+go test ./...
+go test -race ./...
+```
+
+Web app:
+
+```bash
+cd web && npm ci && npm run build && npm run lint
+```
+
+CI (`.github/workflows/ci.yml`) runs formatting, vet, build and tests plus the
+web build/lint on pushes and pull requests. `make smoke` is intentionally not
+part of CI because it drives the Compose stack; run it locally after
+`make up`.
 
 Layout: `pkg/` shared building blocks · `services/<name>/cmd/server` ·
 `services/<name>/internal` · `api/proto` + `gen/` · `deploy/`.
