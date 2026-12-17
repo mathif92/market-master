@@ -148,10 +148,19 @@ func (c *Consumer) Run(ctx context.Context, h Handler) error {
 		}
 		if len(records) > 0 {
 			if err := c.cl.CommitUncommittedOffsets(ctx); err != nil {
-				c.log.Error("commit offsets failed", "err", err)
-				return err
+				// A rebalance can invalidate the member id between poll and
+				// commit. Keep consuming: offsets remain uncommitted and
+				// at-least-once delivery re-processes them (handlers are
+				// idempotent). Returning here would silently stop consumption
+				// while the HTTP/gRPC server keeps running.
+				c.log.Error("commit offsets failed; continuing", "err", err)
 			}
 		}
+		// BlockRebalanceOnPoll requires releasing the rebalance after the
+		// fetched records have been handled. Without this the group can never
+		// rejoin after a membership change, and later commits fail with
+		// UNKNOWN_MEMBER_ID.
+		c.cl.AllowRebalance()
 	}
 }
 

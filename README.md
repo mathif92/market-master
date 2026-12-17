@@ -1,5 +1,7 @@
 # Market Master
 
+[![CI](https://github.com/mathif92/market-master/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/mathif92/market-master/actions/workflows/ci.yml)
+
 Multi-tenant market platform: each tenant ("market") sells its own catalog
 online, with per-market logistics (own fleet or 3PL) and a dedicated payment
 service that proxies external PSPs without ever touching card data.
